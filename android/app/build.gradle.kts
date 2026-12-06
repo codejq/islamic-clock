@@ -57,6 +57,9 @@ android {
                 signingConfigs.getByName("release")
             else
                 signingConfigs.getByName("debug")
+            // Keep native debug symbols out of the bundle: they made it larger
+            // than the Play Console upload allows here, and users never get them.
+            ndk { debugSymbolLevel = "NONE" }
         }
     }
 }
