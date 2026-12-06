@@ -8,6 +8,7 @@ adb root; sleep 3
 adb install -r -g "$APK"
 adb shell appops set $PKG SCHEDULE_EXACT_ALARM allow
 adb shell settings put global auto_time 0
+adb shell settings put secure immersive_mode_confirmations confirmed
 
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb exec-out cat /sdcard/ui.xml | tr '>' '\n'; }
 tap() { # tap the first node whose text or content-desc contains $1
