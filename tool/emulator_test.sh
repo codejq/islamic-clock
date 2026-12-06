@@ -21,7 +21,7 @@ shot() { adb exec-out screencap -p > $OUT/$1.png; }
 adb shell screenrecord --time-limit 170 --bit-rate 4000000 /sdcard/demo.mp4 &
 REC=$!
 sleep 2
-adb shell am start -n $PKG/.MainActivity
+adb shell am start -n $PKG/com.quantumbilling.islamic_clock.MainActivity
 sleep 10
 shot 00_welcome
 tap "اختيار المدينة"; sleep 3
