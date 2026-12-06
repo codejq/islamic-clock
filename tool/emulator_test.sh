@@ -19,7 +19,7 @@ tap() { # tap the first node whose text or content-desc contains $1
   done; echo "NOT FOUND: $1"; return 1; }
 shot() { adb exec-out screencap -p > $OUT/$1.png; }
 
-adb shell screenrecord --time-limit 170 --bit-rate 4000000 /sdcard/demo.mp4 &
+adb shell screenrecord --time-limit 180 --bit-rate 4000000 /sdcard/demo.mp4 &
 REC=$!
 sleep 2
 adb shell am start -n $PKG/com.quantumbilling.islamic_clock.MainActivity
@@ -36,6 +36,9 @@ tap "الإعدادات"; sleep 4
 shot 03_settings
 adb shell input swipe 540 1800 540 700 500; sleep 2
 shot 04_settings_azan
+tap "صوت الأذان"; sleep 3
+shot 08_sound_picker
+adb shell input keyevent KEYCODE_BACK; sleep 3
 tap "تجربة الأذان"; sleep 6
 adb shell dumpsys activity services $PKG | grep -i "AzanService\|isForeground" | head
 adb shell cmd statusbar expand-notifications; sleep 4
@@ -45,10 +48,13 @@ adb shell cmd statusbar collapse; sleep 2
 adb shell input keyevent KEYCODE_BACK; sleep 3
 
 # Automatic azan: move the clock to 30 s before the next scheduled azan.
-NEXT=$(adb shell cat /data/data/$PKG/shared_prefs/azan.xml | python3 -c "
-import sys,re,json,html,time
+nextof() { # next entry of kind $1 (a = azan, i = iqama)
+  local now; now=$(adb shell date +%s | tr -d '\r')  # the emulator's clock, not the host's
+  adb shell cat /data/data/$PKG/shared_prefs/azan.xml | NOW=$now python3 -c "
+import sys,re,json,html,os
 x=html.unescape(sys.stdin.read()); m=re.search(r'<string name=\"list\">(.*?)</string>',x,re.S)
-ts=sorted(o['t'] for o in json.loads(m.group(1)) if o['t']>time.time()*1000); print(ts[0]//1000)")
+ts=sorted(o['t'] for o in json.loads(m.group(1)) if o['t']>int(os.environ['NOW'])*1000+5000 and o.get('k','a')=='$1'); print(ts[0]//1000)"; }
+NEXT=$(nextof a)
 echo "next azan epoch: $NEXT"
 SET=$(date -u -d @$((NEXT-30)) +%m%d%H%M%Y.%S)
 adb shell date -u $SET
@@ -58,7 +64,19 @@ shot 05_azan_playing
 adb shell cmd statusbar expand-notifications; sleep 3
 shot 07_azan_notification
 adb shell cmd statusbar collapse; sleep 2
-tap "إيقاف الأذان"; sleep 3
+tap "إيقاف الصوت"; sleep 3
+shot 09_iqama_countdown
+
+# Iqama: move the clock to 20 s before it.
+IQ=$(nextof i)
+echo "next iqama epoch: $IQ"
+adb shell date -u $(date -u -d @$((IQ-20)) +%m%d%H%M%Y.%S)
+sleep 40
+adb shell dumpsys activity services $PKG | grep -i "AzanService" && echo "AUTO IQAMA PLAYING: YES" || echo "AUTO IQAMA PLAYING: NO"
+adb shell cmd statusbar expand-notifications; sleep 3
+shot 10_iqama_notification
+adb shell cmd statusbar collapse; sleep 2
+tap "إيقاف الصوت"; sleep 3
 
 # Landscape wall-clock view
 adb shell settings put system accelerometer_rotation 0

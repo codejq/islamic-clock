@@ -30,7 +30,12 @@ class MainActivity : FlutterActivity() {
                         result.success(AzanScheduler.armNext(this))
                     }
                     "testAzan" -> {
-                        AzanService.start(this, call.argument<String>("label") ?: "")
+                        AzanService.start(
+                            this,
+                            call.argument<String>("label") ?: "",
+                            call.argument<String>("sound") ?: "",
+                            call.argument<String>("kind") ?: "a",
+                        )
                         result.success(null)
                     }
                     "stopAzan" -> { AzanService.stop(this); result.success(null) }

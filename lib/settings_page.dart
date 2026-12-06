@@ -5,6 +5,7 @@ import 'app_state.dart';
 import 'cities.dart';
 import 'main.dart';
 import 'prayer_times.dart';
+import 'sounds.dart';
 
 const privacyUrl = 'https://codejq.github.io/islamic-clock/privacy.html';
 
@@ -101,6 +102,56 @@ Future<void> pickCity(BuildContext context) async {
   state.lng = c.lng;
   state.placeName = c.name;
   state.autoLocation = false; // a chosen city stays fixed
+  await state.save();
+}
+
+/// Lets the user choose the azan recording, grouped by country, with a
+/// preview button for each.
+Future<void> pickSound(BuildContext context) async {
+  final id = await showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.75,
+      builder: (ctx, scroll) => RadioGroup<String>(
+        groupValue: state.azanSound,
+        onChanged: (v) => Navigator.of(ctx).pop(v),
+        child: ListView(controller: scroll, children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('اختر صوت الأذان (المس ▶ للاستماع)',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          ),
+          for (final g in soundGroups) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text(g,
+                  style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.primary,
+                      fontWeight: FontWeight.w700)),
+            ),
+            for (final s in azanSounds.where((s) => s.group == g))
+              RadioListTile<String>(
+                value: s.id,
+                title: Text(s.name),
+                subtitle: s.note.isEmpty ? null : Text(s.note),
+                secondary: IconButton(
+                  tooltip: 'استماع',
+                  icon: const Icon(Icons.play_circle_outline),
+                  onPressed: () => Native.testAzan('', s.id),
+                ),
+              ),
+          ],
+          const SizedBox(height: 24),
+        ]),
+      ),
+    ),
+  );
+  await Native.stopAzan();
+  if (id == null) return;
+  state.azanSound = id;
   await state.save();
 }
 
@@ -262,6 +313,26 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             ]),
           ),
           _header('الأذان'),
+          ListTile(
+            leading: const Icon(Icons.record_voice_over),
+            title: const Text('صوت الأذان'),
+            subtitle: Text(soundById(state.azanSound)?.label ?? ''),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () async {
+              await pickSound(context);
+              _refresh();
+            },
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.wb_twilight),
+            title: const Text('أذان خاص لصلاة الفجر'),
+            subtitle: Text('${soundById(fajrSound)?.name ?? ''} — فيه «الصلاة خير من النوم»'),
+            value: state.fajrSpecial,
+            onChanged: (v) {
+              state.fajrSpecial = v;
+              _save();
+            },
+          ),
           if (_nextAzan != null)
             ListTile(
               leading: const Icon(Icons.schedule),
@@ -282,7 +353,7 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Wrap(spacing: 8, children: [
               FilledButton.icon(
-                onPressed: () => Native.testAzan('التجربة'),
+                onPressed: () => Native.testAzan('', state.azanSound),
                 icon: const Icon(Icons.volume_up),
                 label: const Text('تجربة الأذان'),
               ),
@@ -298,6 +369,79 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             child: Text('يُرفع الأذان بمستوى صوت المنبّه في هاتفك.',
                 style: TextStyle(color: Colors.white60)),
           ),
+          _header('الإقامة'),
+          SwitchListTile(
+            secondary: const Icon(Icons.campaign_outlined),
+            title: const Text('تشغيل الإقامة بعد الأذان'),
+            subtitle: const Text('تُرفع الإقامة بعد عدد الدقائق المحدد لكل صلاة'),
+            value: state.iqamaOn,
+            onChanged: (v) {
+              state.iqamaOn = v;
+              _save();
+            },
+          ),
+          if (state.iqamaOn) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: SegmentedButton<String>(
+                segments: [
+                  for (final id in iqamaSounds)
+                    ButtonSegment(value: id, label: Text(soundById(id)!.name)),
+                ],
+                selected: {state.iqamaSound},
+                onSelectionChanged: (v) {
+                  state.iqamaSound = v.first;
+                  _save();
+                },
+              ),
+            ),
+            for (final p in azanPrayers)
+              ListTile(
+                title: Text('إقامة ${prayerNames[p]}'),
+                subtitle: Text('بعد ${state.iqamaMin[p]} دقيقة من الأذان — '
+                    '${formatTime(times[p]!.add(Duration(minutes: state.iqamaMin[p]!)), state.hour24)}'),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                    tooltip: 'إنقاص',
+                    icon: const Icon(Icons.remove),
+                    onPressed: state.iqamaMin[p]! <= 1
+                        ? null
+                        : () {
+                            state.iqamaMin[p] = state.iqamaMin[p]! - 1;
+                            _save();
+                          },
+                  ),
+                  SizedBox(
+                      width: 36,
+                      child: Text('${state.iqamaMin[p]}', textAlign: TextAlign.center)),
+                  IconButton(
+                    tooltip: 'زيادة',
+                    icon: const Icon(Icons.add),
+                    onPressed: state.iqamaMin[p]! >= 90
+                        ? null
+                        : () {
+                            state.iqamaMin[p] = state.iqamaMin[p]! + 1;
+                            _save();
+                          },
+                  ),
+                ]),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Wrap(spacing: 8, children: [
+                FilledButton.tonalIcon(
+                  onPressed: () => Native.testAzan('', state.iqamaSound, kind: 'i'),
+                  icon: const Icon(Icons.volume_up),
+                  label: const Text('تجربة الإقامة'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: Native.stopAzan,
+                  icon: const Icon(Icons.stop),
+                  label: const Text('إيقاف'),
+                ),
+              ]),
+            ),
+          ],
           _header('تعديل الأوقات (بالدقائق)'),
           for (final p in Prayer.values)
             ListTile(
@@ -358,9 +502,21 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             title: Text('ساعة الأذان'),
             subtitle: Text(
                 'من quantum-billing.com — Quantum Billing, LLC\n'
-                'تسجيل الأذان: «Beautiful adhan» من Wikimedia Commons (ملكية عامة CC0).\n'
                 'الخط: Cairo (رخصة SIL Open Font).\n'
+                'كل الأصوات مضمّنة في التطبيق ويعمل دون إنترنت.\n'
                 'لا يجمع التطبيق أي بيانات ولا يتصل بالإنترنت.'),
+          ),
+          ExpansionTile(
+            leading: const Icon(Icons.library_music_outlined),
+            title: const Text('مصادر التسجيلات الصوتية'),
+            children: [
+              for (final s in [...azanSounds, ...extraSounds])
+                ListTile(
+                  dense: true,
+                  title: Text(s.name),
+                  subtitle: Text(s.credit, textDirection: TextDirection.ltr),
+                ),
+            ],
           ),
           const ListTile(
             leading: Icon(Icons.privacy_tip_outlined),

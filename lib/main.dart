@@ -161,6 +161,17 @@ class _ClockPageState extends State<ClockPage> with WidgetsBindingObserver {
     return MapEntry(Prayer.fajr, tomorrow[Prayer.fajr]!);
   }
 
+  /// While waiting for the iqama after an azan: the prayer and the iqama time.
+  MapEntry<Prayer, DateTime>? _iqama() {
+    if (!state.iqamaOn) return null;
+    for (final p in azanPrayers) {
+      if (state.azanOn[p] != true) continue;
+      final iq = _today[p]!.add(Duration(minutes: state.iqamaMin[p]!));
+      if (!_now.isBefore(_today[p]!) && _now.isBefore(iq)) return MapEntry(p, iq);
+    }
+    return null;
+  }
+
   String _dateText() {
     if (_showHijri && _hijri != null) {
       return '${_weekdays[_now.weekday - 1]} $_hijri';
@@ -172,9 +183,13 @@ class _ClockPageState extends State<ClockPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final color = Color(state.color);
     final next = _next();
-    final left = next.value.difference(_now);
+    final iqama = _iqama();
+    final left = (iqama?.value ?? next.value).difference(_now);
     final countdown =
         '${two(left.inHours)}:${two(left.inMinutes % 60)}:${two(left.inSeconds % 60)}';
+    final countdownText = iqama != null
+        ? 'إقامة ${prayerNames[iqama.key]} بعد ${two(left.inMinutes)}:${two(left.inSeconds % 60)}'
+        : '${prayerNames[next.key]} بعد $countdown';
     final isPm = _now.hour >= 12;
 
     return Scaffold(
@@ -247,10 +262,10 @@ class _ClockPageState extends State<ClockPage> with WidgetsBindingObserver {
                     setState(() => _playing = false);
                   },
                   icon: const Icon(Icons.stop_circle_outlined, size: 30),
-                  label: const Text('إيقاف الأذان', style: TextStyle(fontSize: 22)),
+                  label: const Text('إيقاف الصوت', style: TextStyle(fontSize: 22)),
                 )
               else
-                Text('${prayerNames[next.key]} بعد $countdown',
+                Text(countdownText,
                     textDirection: TextDirection.rtl,
                     style: TextStyle(
                         color: color,

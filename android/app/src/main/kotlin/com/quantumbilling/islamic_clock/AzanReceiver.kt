@@ -12,7 +12,12 @@ class AzanReceiver : BroadcastReceiver() {
             val t = i.getLongExtra(AzanScheduler.EXTRA_TIME, 0L)
             // Skip an azan that is long overdue (phone was off, alarm delayed).
             if (abs(System.currentTimeMillis() - t) < 15 * 60_000L) {
-                AzanService.start(c, i.getStringExtra(AzanScheduler.EXTRA_LABEL) ?: "")
+                AzanService.start(
+                    c,
+                    i.getStringExtra(AzanScheduler.EXTRA_LABEL) ?: "",
+                    i.getStringExtra(AzanScheduler.EXTRA_SOUND) ?: "",
+                    i.getStringExtra(AzanScheduler.EXTRA_KIND) ?: "a",
+                )
             }
             AzanScheduler.armNext(c, maxOf(t, System.currentTimeMillis()))
         } else {

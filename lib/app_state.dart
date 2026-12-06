@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'cities.dart';
+import 'sounds.dart';
 import 'prayer_times.dart';
 
 double distanceKm(double lat1, double lng1, double lat2, double lng2) {
@@ -31,7 +32,8 @@ class Native {
   }
 
   static Future<int?> schedule(String json) => _call<int>('schedule', {'json': json});
-  static Future<void> testAzan(String label) => _call('testAzan', {'label': label});
+  static Future<void> testAzan(String label, String sound, {String kind = 'a'}) =>
+      _call('testAzan', {'label': label, 'sound': sound, 'kind': kind});
   static Future<void> stopAzan() => _call('stopAzan');
   static Future<bool> isPlaying() async => await _call<bool>('isPlaying') ?? false;
   static Future<bool> canExact() async => await _call<bool>('canExact') ?? true;
@@ -69,6 +71,19 @@ class AppState extends ChangeNotifier {
   /// Follow the phone's location: the city and prayer times update when it moves.
   bool autoLocation = true;
   final Map<Prayer, bool> azanOn = {for (final p in azanPrayers) p: true};
+
+  /// Azan recording (see [azanSounds]); all are bundled, so it works offline.
+  String azanSound = defaultSound;
+
+  /// Fajr uses its own azan with «الصلاة خير من النوم».
+  bool fajrSpecial = true;
+
+  /// Iqama sound some minutes after each azan.
+  bool iqamaOn = true;
+  String iqamaSound = 'iqama';
+  final Map<Prayer, int> iqamaMin = {
+    for (final p in azanPrayers) p: p == Prayer.maghrib ? 5 : 15
+  };
   final Map<Prayer, int> offsets = {for (final p in Prayer.values) p: 0};
 
   static const colors = [
@@ -89,6 +104,15 @@ class AppState extends ChangeNotifier {
     colorIndex = _p.getInt('color') ?? colorIndex;
     setupDone = _p.getBool('setup') ?? false;
     autoLocation = _p.getBool('auto_loc') ?? true;
+    azanSound = _p.getString('sound') ?? defaultSound;
+    if (soundById(azanSound) == null) azanSound = defaultSound;
+    fajrSpecial = _p.getBool('fajr_special') ?? true;
+    iqamaOn = _p.getBool('iqama') ?? true;
+    iqamaSound = _p.getString('iqama_sound') ?? 'iqama';
+    if (!iqamaSounds.contains(iqamaSound)) iqamaSound = 'iqama';
+    for (final p in azanPrayers) {
+      iqamaMin[p] = _p.getInt('iq_${p.name}') ?? iqamaMin[p]!;
+    }
     for (final p in azanPrayers) {
       azanOn[p] = _p.getBool('azan_${p.name}') ?? true;
     }
@@ -109,6 +133,13 @@ class AppState extends ChangeNotifier {
     await _p.setInt('color', colorIndex);
     await _p.setBool('setup', setupDone);
     await _p.setBool('auto_loc', autoLocation);
+    await _p.setString('sound', azanSound);
+    await _p.setBool('fajr_special', fajrSpecial);
+    await _p.setBool('iqama', iqamaOn);
+    await _p.setString('iqama_sound', iqamaSound);
+    for (final p in azanPrayers) {
+      await _p.setInt('iq_${p.name}', iqamaMin[p]!);
+    }
     for (final p in azanPrayers) {
       await _p.setBool('azan_${p.name}', azanOn[p]!);
     }
@@ -173,7 +204,12 @@ class AppState extends ChangeNotifier {
 
   Map<Prayer, DateTime> timesFor(DateTime day) => calculator.timesFor(day);
 
-  /// Sends the next 60 days of azan times to the alarm on the Android side.
+  /// The recording for [p]'s azan.
+  String soundFor(Prayer p) =>
+      p == Prayer.fajr && fajrSpecial ? fajrSound : azanSound;
+
+  /// Sends the next 60 days of azan (and iqama) times to the alarm on the
+  /// Android side.
   Future<DateTime?> reschedule() async {
     final now = DateTime.now();
     final calc = calculator;
@@ -185,7 +221,21 @@ class AppState extends ChangeNotifier {
         if (azanOn[p] != true) continue;
         final at = t[p]!;
         if (at.isAfter(now)) {
-          list.add({'t': at.millisecondsSinceEpoch, 'l': prayerNames[p]!});
+          list.add({
+            't': at.millisecondsSinceEpoch,
+            'l': prayerNames[p]!,
+            's': soundFor(p),
+            'k': 'a',
+          });
+        }
+        final iq = at.add(Duration(minutes: iqamaMin[p]!));
+        if (iqamaOn && iq.isAfter(now)) {
+          list.add({
+            't': iq.millisecondsSinceEpoch,
+            'l': prayerNames[p]!,
+            's': iqamaSound,
+            'k': 'i',
+          });
         }
       }
     }

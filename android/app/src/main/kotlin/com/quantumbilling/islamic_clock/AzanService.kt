@@ -30,14 +30,16 @@ class AzanService : Service() {
         var playing = false
             private set
 
-        fun start(c: Context, label: String) {
-            val i = Intent(c, AzanService::class.java).putExtra("l", label)
+        /** [sound]: a raw resource name (offline, bundled); [kind]: "a" azan or "i" iqama. */
+        fun start(c: Context, label: String, sound: String, kind: String) {
+            val i = Intent(c, AzanService::class.java)
+                .putExtra("l", label).putExtra("s", sound).putExtra("k", kind)
             try {
                 ContextCompat.startForegroundService(c, i)
             } catch (_: Exception) {
                 // The system refused to start playback in the background:
                 // at least show the prayer-time notification.
-                showMissed(c, label)
+                showMissed(c, label, kind)
             }
         }
 
@@ -54,19 +56,23 @@ class AzanService : Service() {
             }
         }
 
-        private fun title(label: String) =
-            if (label.isBlank()) "الأذان" else "حان الآن موعد أذان $label"
+        private fun title(label: String, kind: String) = when {
+            kind == "i" && label.isBlank() -> "الإقامة"
+            kind == "i" -> "حان الآن موعد إقامة صلاة $label"
+            label.isBlank() -> "الأذان"
+            else -> "حان الآن موعد أذان $label"
+        }
 
         private fun openApp(c: Context): PendingIntent = PendingIntent.getActivity(
             c, 0, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        private fun showMissed(c: Context, label: String) {
+        private fun showMissed(c: Context, label: String, kind: String) {
             channel(c)
             val n = NotificationCompat.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_azan)
-                .setContentTitle(title(label))
+                .setContentTitle(title(label, kind))
                 .setContentIntent(openApp(c))
                 .setAutoCancel(true)
                 .build()
@@ -87,6 +93,8 @@ class AzanService : Service() {
             return START_NOT_STICKY
         }
         val label = intent?.getStringExtra("l") ?: ""
+        val sound = intent?.getStringExtra("s") ?: ""
+        val kind = intent?.getStringExtra("k") ?: "a"
         channel(this)
         val stopPi = PendingIntent.getService(
             this, 1, Intent(this, AzanService::class.java).setAction(ACTION_STOP),
@@ -94,8 +102,8 @@ class AzanService : Service() {
         )
         val n: Notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_azan)
-            .setContentTitle(title(label))
-            .setContentText("اضغط إيقاف لإيقاف الأذان")
+            .setContentTitle(title(label, kind))
+            .setContentText(if (kind == "i") "اضغط إيقاف لإيقاف الإقامة" else "اضغط إيقاف لإيقاف الأذان")
             .setContentIntent(openApp(this))
             .setDeleteIntent(stopPi)
             .addAction(0, "إيقاف", stopPi)
@@ -108,11 +116,17 @@ class AzanService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, n)
         }
-        play()
+        play(sound)
         return START_NOT_STICKY
     }
 
-    private fun play() {
+    /** The bundled recording named [sound], else the default azan. */
+    private fun soundRes(sound: String): Int {
+        val id = if (sound.isBlank()) 0 else resources.getIdentifier(sound, "raw", packageName)
+        return if (id != 0) id else R.raw.azan_makkah
+    }
+
+    private fun play(sound: String) {
         player?.release()
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
@@ -127,7 +141,7 @@ class AzanService : Service() {
             player = MediaPlayer().apply {
                 setAudioAttributes(attrs)
                 setWakeMode(this@AzanService, PowerManager.PARTIAL_WAKE_LOCK)
-                setDataSource(this@AzanService, Uri.parse("android.resource://$packageName/${R.raw.azan}"))
+                setDataSource(this@AzanService, Uri.parse("android.resource://$packageName/${soundRes(sound)}"))
                 setOnCompletionListener { stopSelf() }
                 setOnErrorListener { _, _, _ -> stopSelf(); true }
                 prepare()

@@ -18,21 +18,28 @@ object AzanScheduler {
     const val ACTION_AZAN = "com.quantumbilling.islamic_clock.AZAN"
     const val EXTRA_TIME = "t"
     const val EXTRA_LABEL = "l"
+    const val EXTRA_SOUND = "s"
+    const val EXTRA_KIND = "k"
+
+    /** One alarm: time, prayer name, sound (raw resource name), kind ("a" azan, "i" iqama). */
+    data class Entry(val t: Long, val label: String, val sound: String, val kind: String)
 
     fun save(c: Context, json: String) {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_LIST, json).commit()
     }
 
-    /** The first entry strictly after [after] (epoch ms): time and label. */
-    private fun next(c: Context, after: Long): Pair<Long, String>? {
+    /** The first entry strictly after [after] (epoch ms). */
+    private fun next(c: Context, after: Long): Entry? {
         val raw = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LIST, null) ?: return null
         return try {
             val a = JSONArray(raw)
-            var best: Pair<Long, String>? = null
+            var best: Entry? = null
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
                 val t = o.getLong("t")
-                if (t > after && (best == null || t < best.first)) best = t to o.optString("l")
+                if (t > after && (best == null || t < best.t)) {
+                    best = Entry(t, o.optString("l"), o.optString("s"), o.optString("k", "a"))
+                }
             }
             best
         } catch (_: Exception) { null }
@@ -43,11 +50,15 @@ object AzanScheduler {
         return c.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
     }
 
-    private fun pending(c: Context, t: Long, label: String): PendingIntent =
+    private fun pending(c: Context, e: Entry?): PendingIntent =
         PendingIntent.getBroadcast(
             c, 7,
-            Intent(c, AzanReceiver::class.java).setAction(ACTION_AZAN)
-                .putExtra(EXTRA_TIME, t).putExtra(EXTRA_LABEL, label),
+            Intent(c, AzanReceiver::class.java).setAction(ACTION_AZAN).apply {
+                if (e != null) {
+                    putExtra(EXTRA_TIME, e.t).putExtra(EXTRA_LABEL, e.label)
+                        .putExtra(EXTRA_SOUND, e.sound).putExtra(EXTRA_KIND, e.kind)
+                }
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -56,11 +67,11 @@ object AzanScheduler {
         val am = c.getSystemService(AlarmManager::class.java)
         val n = next(c, after)
         if (n == null) {
-            am.cancel(pending(c, 0, ""))
+            am.cancel(pending(c, null))
             return 0
         }
-        val (t, label) = n
-        val pi = pending(c, t, label)
+        val t = n.t
+        val pi = pending(c, n)
         try {
             if (canExact(c)) {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, t, pi)
