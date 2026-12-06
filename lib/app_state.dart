@@ -1,10 +1,21 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cities.dart';
 import 'prayer_times.dart';
+
+double distanceKm(double lat1, double lng1, double lat2, double lng2) {
+  const r = 6371.0;
+  double rad(double d) => d * math.pi / 180;
+  final dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
+  final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+      math.cos(rad(lat1)) * math.cos(rad(lat2)) * math.sin(dLng / 2) * math.sin(dLng / 2);
+  return 2 * r * math.asin(math.sqrt(a));
+}
 
 /// Calls into the Android side (alarm, azan playback, Hijri date, location).
 class Native {
@@ -31,8 +42,10 @@ class Native {
   static Future<String?> hijri(DateTime t) =>
       _call<String>('hijri', {'t': t.millisecondsSinceEpoch});
   static Future<void> keepScreenOn(bool on) => _call('keepScreenOn', {'on': on});
-  static Future<List<double>?> location() async {
-    final r = await _call<List<dynamic>>('location');
+  static Future<String?> placeName(double lat, double lng) =>
+      _call<String>('placeName', {'lat': lat, 'lng': lng});
+  static Future<List<double>?> location({bool ask = true}) async {
+    final r = await _call<List<dynamic>>('location', {'ask': ask});
     if (r == null || r.length < 2) return null;
     return [(r[0] as num).toDouble(), (r[1] as num).toDouble()];
   }
@@ -52,6 +65,9 @@ class AppState extends ChangeNotifier {
   bool keepScreenOn = true;
   int colorIndex = 0;
   bool setupDone = false;
+
+  /// Follow the phone's location: the city and prayer times update when it moves.
+  bool autoLocation = true;
   final Map<Prayer, bool> azanOn = {for (final p in azanPrayers) p: true};
   final Map<Prayer, int> offsets = {for (final p in Prayer.values) p: 0};
 
@@ -72,6 +88,7 @@ class AppState extends ChangeNotifier {
     keepScreenOn = _p.getBool('screen') ?? keepScreenOn;
     colorIndex = _p.getInt('color') ?? colorIndex;
     setupDone = _p.getBool('setup') ?? false;
+    autoLocation = _p.getBool('auto_loc') ?? true;
     for (final p in azanPrayers) {
       azanOn[p] = _p.getBool('azan_${p.name}') ?? true;
     }
@@ -91,6 +108,7 @@ class AppState extends ChangeNotifier {
     await _p.setBool('screen', keepScreenOn);
     await _p.setInt('color', colorIndex);
     await _p.setBool('setup', setupDone);
+    await _p.setBool('auto_loc', autoLocation);
     for (final p in azanPrayers) {
       await _p.setBool('azan_${p.name}', azanOn[p]!);
     }
@@ -99,6 +117,42 @@ class AppState extends ChangeNotifier {
     }
     notifyListeners();
     await reschedule();
+  }
+
+  /// Sets the place from a location: city name from the system geocoder, else
+  /// the nearest listed city within 40 km, else the coordinates.
+  Future<void> setFromLocation(double la, double ln) async {
+    lat = la;
+    lng = ln;
+    var name = await Native.placeName(la, ln);
+    if (name == null || name.isEmpty) {
+      City? best;
+      var bestKm = 40.0;
+      for (final c in cities) {
+        final km = distanceKm(la, ln, c.lat, c.lng);
+        if (km < bestKm) {
+          bestKm = km;
+          best = c;
+        }
+      }
+      name = best?.name ?? 'موقعي (${la.toStringAsFixed(2)}، ${ln.toStringAsFixed(2)})';
+    }
+    placeName = name;
+    await save();
+  }
+
+  /// Automatic mode: re-reads the approximate location and, if the phone moved
+  /// more than 10 km, updates the city and the prayer/azan times. Never asks
+  /// for permission here. Returns true if the place changed.
+  Future<bool> refreshLocation() async {
+    if (!autoLocation) return false;
+    final loc = await Native.location(ask: false);
+    if (loc == null) return false;
+    if (distanceKm(lat, lng, loc[0], loc[1]) < 10 && !placeName.startsWith('موقعي')) {
+      return false;
+    }
+    await setFromLocation(loc[0], loc[1]);
+    return true;
   }
 
   int get color => colors[colorIndex % colors.length];

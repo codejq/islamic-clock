@@ -88,6 +88,7 @@ class _ClockPageState extends State<ClockPage> with WidgetsBindingObserver {
 
   Future<void> _start() async {
     await Native.keepScreenOn(state.keepScreenOn);
+    await state.refreshLocation();
     await state.reschedule();
     _hijri = await Native.hijri(DateTime.now());
     await _checkPermissions();
@@ -106,7 +107,9 @@ class _ClockPageState extends State<ClockPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.resumed) {
       _checkPermissions();
-      state.reschedule();
+      state.refreshLocation().then((changed) {
+        if (!changed) state.reschedule();
+      });
       _computeDay();
       Native.hijri(DateTime.now()).then((h) => _hijri = h);
     }

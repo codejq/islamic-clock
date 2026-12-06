@@ -62,7 +62,10 @@ class MainActivity : FlutterActivity() {
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         result.success(null)
                     }
-                    "location" -> location(result)
+                    "location" -> location(result, call.argument<Boolean>("ask") != false)
+                    "placeName" -> placeName(
+                        call.argument<Double>("lat") ?: 0.0, call.argument<Double>("lng") ?: 0.0, result
+                    )
                     else -> result.notImplemented()
                 }
             }
@@ -89,9 +92,27 @@ class MainActivity : FlutterActivity() {
 
     // ---- location (approximate, one time, never leaves the phone) ----
 
-    private fun location(result: MethodChannel.Result) {
+    /** City name for a point, from the system geocoder (no internet permission needed here). */
+    private fun placeName(lat: Double, lng: Double, result: MethodChannel.Result) {
+        val main = Handler(Looper.getMainLooper())
+        Thread {
+            val name = try {
+                if (!android.location.Geocoder.isPresent()) null else {
+                    @Suppress("DEPRECATION")
+                    val a = android.location.Geocoder(this, java.util.Locale("ar")).getFromLocation(lat, lng, 1)?.firstOrNull()
+                    a?.locality ?: a?.subAdminArea ?: a?.adminArea
+                }
+            } catch (_: Exception) { null }
+            main.post { result.success(name) }
+        }.start()
+    }
+
+    /** [ask] = false: only use the permission if already granted (automatic refresh). */
+    private fun location(result: MethodChannel.Result, ask: Boolean = true) {
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
             fetchLocation(result)
+        } else if (!ask) {
+            result.success(null)
         } else {
             pendingLocation?.success(null)
             pendingLocation = result

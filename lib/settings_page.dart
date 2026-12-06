@@ -17,8 +17,8 @@ Future<void> showFirstRun(BuildContext context) async {
     builder: (ctx) => AlertDialog(
       title: const Text('مرحبًا بك في ساعة الأذان'),
       content: const Text(
-          'لحساب مواقيت الصلاة بدقة نحتاج إلى مدينتك. يمكنك استخدام موقعك التقريبي '
-          '(لا يغادر هاتفك أبدًا) أو اختيار المدينة من القائمة.\n\n'
+          'لحساب مواقيت الصلاة بدقة يحدد التطبيق مدينتك تلقائيًا من موقعك التقريبي '
+          '(لا يغادر هاتفك أبدًا)، ويغيّر المواقيت عند سفرك. يمكنك بدلًا من ذلك اختيار المدينة من القائمة.\n\n'
           'سيُرفع الأذان تلقائيًا في وقت كل صلاة.'),
       actions: [
         TextButton(
@@ -33,7 +33,7 @@ Future<void> showFirstRun(BuildContext context) async {
             Navigator.of(ctx).pop();
             await useMyLocation(context);
           },
-          child: const Text('استخدام موقعي'),
+          child: const Text('تحديد تلقائي'),
         ),
       ],
     ),
@@ -73,10 +73,8 @@ Future<void> useMyLocation(BuildContext context) async {
     }
     return;
   }
-  state.lat = loc[0];
-  state.lng = loc[1];
-  state.placeName = 'موقعي (${loc[0].toStringAsFixed(2)}، ${loc[1].toStringAsFixed(2)})';
-  await state.save();
+  state.autoLocation = true;
+  await state.setFromLocation(loc[0], loc[1]);
 }
 
 Future<void> pickCity(BuildContext context) async {
@@ -102,6 +100,7 @@ Future<void> pickCity(BuildContext context) async {
   state.lat = c.lat;
   state.lng = c.lng;
   state.placeName = c.name;
+  state.autoLocation = false; // a chosen city stays fixed
   await state.save();
 }
 
@@ -197,6 +196,21 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             leading: const Icon(Icons.place),
             title: Text(state.placeName),
             subtitle: const Text('تُعرض الأوقات بتوقيت هاتفك'),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.gps_fixed),
+            title: const Text('تحديد المدينة تلقائيًا'),
+            subtitle: const Text('تتغير المدينة ومواقيت الأذان عند انتقالك إلى مدينة أخرى'),
+            value: state.autoLocation,
+            onChanged: (v) async {
+              if (v) {
+                await useMyLocation(context);
+              } else {
+                state.autoLocation = false;
+                await state.save();
+              }
+              _refresh();
+            },
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
