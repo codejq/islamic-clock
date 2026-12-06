@@ -13,7 +13,7 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb exec-out cat /sdcard/ui.xml | tr '>' '\n'; }
 tap() { # tap the first node whose text or content-desc contains $1
   for i in 1 2 3 4; do
-    b=$(dump | grep -F "=\"$1\"" | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
+    b=$(dump | grep -F -e "=\"$1\"" -e "=\"$1&#10;" | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
     if [ -n "$b" ]; then set -- $b; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); return 0; fi
     sleep 2
   done; echo "NOT FOUND: $1"; return 1; }
