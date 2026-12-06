@@ -185,12 +185,20 @@ class _ClockPageState extends State<ClockPage> with WidgetsBindingObserver {
           return Stack(children: [
             Column(children: [
               SizedBox(height: base * 0.4),
-              Text(_dateText(),
-                  textDirection: TextDirection.rtl,
-                  style: TextStyle(
-                      color: color,
-                      fontSize: base * 1.6,
-                      fontWeight: FontWeight.w800)),
+              Padding(
+                // keep clear of the settings button
+                padding: const EdgeInsets.symmetric(horizontal: 56),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(_dateText(),
+                      textDirection: TextDirection.rtl,
+                      maxLines: 1,
+                      style: TextStyle(
+                          color: color,
+                          fontSize: base * 1.6,
+                          fontWeight: FontWeight.w800)),
+                ),
+              ),
               Text(state.placeName,
                   style: TextStyle(
                       color: color.withValues(alpha: 0.6), fontSize: base * 0.8)),
