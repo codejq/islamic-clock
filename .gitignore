@@ -1,0 +1,11 @@
+
+# Flutter / Android build output and generated files
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+android/.gradle/
+android/local.properties
+android/key.properties
+android/app/upload-keystore.p12
+*.iml

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Emulator test: store screenshots, demo video, and an automatic azan.
+set -x
+APK="$1"
+PKG=com.quantumbilling.islamicclock
+OUT=screenshots; mkdir -p $OUT
+adb root; sleep 3
+adb install -r -g "$APK"
+adb shell appops set $PKG SCHEDULE_EXACT_ALARM allow
+adb shell settings put global auto_time 0
+
+dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb exec-out cat /sdcard/ui.xml | tr '>' '\n'; }
+tap() { # tap the first node whose text or content-desc contains $1
+  for i in 1 2 3 4; do
+    b=$(dump | grep -F "$1" | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
+    if [ -n "$b" ]; then set -- $b; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); return 0; fi
+    sleep 2
+  done; echo "NOT FOUND: $1"; return 1; }
+shot() { adb exec-out screencap -p > $OUT/$1.png; }
+
+adb shell screenrecord --time-limit 170 --bit-rate 4000000 /sdcard/demo.mp4 &
+REC=$!
+sleep 2
+adb shell am start -n $PKG/.MainActivity
+sleep 10
+shot 00_welcome
+tap "اختيار المدينة"; sleep 3
+tap "الرياض"; sleep 4
+# exact-alarm dialog is skipped (permission already allowed)
+sleep 3
+shot 01_clock
+
+# Settings: test the azan
+tap "الإعدادات"; sleep 4
+shot 03_settings
+adb shell input swipe 540 1800 540 700 500; sleep 2
+shot 04_settings_azan
+tap "تجربة الأذان"; sleep 6
+adb shell dumpsys activity services $PKG | grep -i "AzanService\|isForeground" | head
+adb shell cmd statusbar expand-notifications; sleep 4
+shot 06_notification
+tap "إيقاف"; sleep 3
+adb shell cmd statusbar collapse; sleep 2
+adb shell input keyevent KEYCODE_BACK; sleep 3
+
+# Automatic azan: move the clock to 30 s before the next scheduled azan.
+NEXT=$(adb shell cat /data/data/$PKG/shared_prefs/azan.xml | python3 -c "
+import sys,re,json,html,time
+x=html.unescape(sys.stdin.read()); m=re.search(r'<string name=\"list\">(.*?)</string>',x,re.S)
+ts=sorted(o['t'] for o in json.loads(m.group(1)) if o['t']>time.time()*1000); print(ts[0]//1000)")
+echo "next azan epoch: $NEXT"
+SET=$(date -u -d @$((NEXT-30)) +%m%d%H%M%Y.%S)
+adb shell date -u $SET
+sleep 50
+adb shell dumpsys activity services $PKG | grep -i "AzanService" && echo "AUTO AZAN PLAYING: YES" || echo "AUTO AZAN PLAYING: NO"
+shot 05_azan_playing
+adb shell cmd statusbar expand-notifications; sleep 3
+shot 07_azan_notification
+adb shell cmd statusbar collapse; sleep 2
+tap "إيقاف الأذان"; sleep 3
+
+# Landscape wall-clock view
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1; sleep 4
+shot 02_landscape
+adb shell settings put system user_rotation 0; sleep 2
+wait $REC
+adb pull /sdcard/demo.mp4 $OUT/demo.mp4
+ls -la $OUT

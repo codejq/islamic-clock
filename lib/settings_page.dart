@@ -1,0 +1,360 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'app_state.dart';
+import 'cities.dart';
+import 'main.dart';
+import 'prayer_times.dart';
+
+const privacyUrl = 'https://codejq.github.io/islamic-clock/privacy.html';
+
+/// Asks the user for the place on first start, then for the permissions the
+/// azan needs.
+Future<void> showFirstRun(BuildContext context) async {
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      title: const Text('مرحبًا بك في ساعة الأذان'),
+      content: const Text(
+          'لحساب مواقيت الصلاة بدقة نحتاج إلى مدينتك. يمكنك استخدام موقعك التقريبي '
+          '(لا يغادر هاتفك أبدًا) أو اختيار المدينة من القائمة.\n\n'
+          'سيُرفع الأذان تلقائيًا في وقت كل صلاة.'),
+      actions: [
+        TextButton(
+          onPressed: () async {
+            Navigator.of(ctx).pop();
+            await pickCity(context);
+          },
+          child: const Text('اختيار المدينة'),
+        ),
+        FilledButton(
+          onPressed: () async {
+            Navigator.of(ctx).pop();
+            await useMyLocation(context);
+          },
+          child: const Text('استخدام موقعي'),
+        ),
+      ],
+    ),
+  );
+  state.setupDone = true;
+  await state.save();
+  await Native.requestNotifications();
+  if (!await Native.canExact() && context.mounted) {
+    await askExact(context);
+  }
+}
+
+Future<void> askExact(BuildContext context) async {
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('السماح بالمنبّهات الدقيقة'),
+      content: const Text(
+          'ليُرفع الأذان في وقته تمامًا، اسمح لتطبيق «ساعة الأذان» بضبط المنبّهات والتذكيرات '
+          'من الشاشة التالية. بدون ذلك قد يتأخر الأذان بضع دقائق.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('لاحقًا')),
+        FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('فتح الإعدادات')),
+      ],
+    ),
+  );
+  if (go == true) await Native.openExactSettings();
+}
+
+Future<void> useMyLocation(BuildContext context) async {
+  final loc = await Native.location();
+  if (loc == null) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+          content: Text('تعذّر تحديد الموقع. اختر مدينتك من القائمة.')));
+      await pickCity(context);
+    }
+    return;
+  }
+  state.lat = loc[0];
+  state.lng = loc[1];
+  state.placeName = 'موقعي (${loc[0].toStringAsFixed(2)}، ${loc[1].toStringAsFixed(2)})';
+  await state.save();
+}
+
+Future<void> pickCity(BuildContext context) async {
+  final c = await showDialog<City>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: const Text('اختر المدينة'),
+      children: [
+        SizedBox(
+          width: double.maxFinite,
+          height: 420,
+          child: ListView(
+            children: [
+              for (final c in cities)
+                ListTile(title: Text(c.name), onTap: () => Navigator.of(ctx).pop(c)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+  if (c == null) return;
+  state.lat = c.lat;
+  state.lng = c.lng;
+  state.placeName = c.name;
+  await state.save();
+}
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver {
+  bool _exactOk = true;
+  bool _notifOk = true;
+  DateTime? _nextAzan;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final e = await Native.canExact();
+    final n = await Native.notificationsEnabled();
+    final next = await state.reschedule();
+    if (mounted) setState(() { _exactOk = e; _notifOk = n; _nextAzan = next; });
+  }
+
+  Future<void> _save() async {
+    await state.save();
+    await _refresh();
+  }
+
+  Widget _header(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
+        child: Text(t,
+            style: TextStyle(
+                color: Theme.of(context).colorScheme.primary,
+                fontWeight: FontWeight.w700)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final times = state.timesFor(DateTime.now());
+    return Scaffold(
+      backgroundColor: const Color(0xFF0E1418),
+      appBar: AppBar(title: const Text('الإعدادات')),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          if (!_exactOk)
+            Card(
+              color: Colors.amber.shade900,
+              margin: const EdgeInsets.all(12),
+              child: ListTile(
+                leading: const Icon(Icons.alarm),
+                title: const Text('اسمح بالمنبّهات الدقيقة ليُرفع الأذان في وقته'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: () => askExact(context),
+              ),
+            ),
+          if (!_notifOk)
+            Card(
+              color: Colors.amber.shade900,
+              margin: const EdgeInsets.all(12),
+              child: ListTile(
+                leading: const Icon(Icons.notifications_active),
+                title: const Text('اسمح بالإشعارات ليظهر زر إيقاف الأذان'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: () async {
+                  await Native.requestNotifications();
+                  await Future<void>.delayed(const Duration(seconds: 1));
+                  _refresh();
+                },
+              ),
+            ),
+          _header('الموقع'),
+          ListTile(
+            leading: const Icon(Icons.place),
+            title: Text(state.placeName),
+            subtitle: const Text('تُعرض الأوقات بتوقيت هاتفك'),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(spacing: 8, children: [
+              FilledButton.tonalIcon(
+                onPressed: () async {
+                  await useMyLocation(context);
+                  _refresh();
+                },
+                icon: const Icon(Icons.my_location),
+                label: const Text('استخدام موقعي'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await pickCity(context);
+                  _refresh();
+                },
+                icon: const Icon(Icons.location_city),
+                label: const Text('اختيار مدينة'),
+              ),
+            ]),
+          ),
+          _header('طريقة الحساب'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: DropdownButton<String>(
+              isExpanded: true,
+              value: state.methodId,
+              items: [
+                for (final m in calcMethods)
+                  DropdownMenuItem(value: m.id, child: Text(m.name)),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                state.methodId = v;
+                _save();
+              },
+            ),
+          ),
+          RadioGroup<int>(
+            groupValue: state.asrFactor,
+            onChanged: (v) {
+              state.asrFactor = v ?? 1;
+              _save();
+            },
+            child: const Column(children: [
+              RadioListTile<int>(value: 1, title: Text('العصر: الجمهور (الشافعي والمالكي والحنبلي)')),
+              RadioListTile<int>(value: 2, title: Text('العصر: الحنفي')),
+            ]),
+          ),
+          _header('الأذان'),
+          if (_nextAzan != null)
+            ListTile(
+              leading: const Icon(Icons.schedule),
+              title: Text('الأذان القادم: ${formatTime(_nextAzan!, state.hour24)}'
+                  '${_nextAzan!.day != DateTime.now().day ? ' (غدًا)' : ''}'),
+            ),
+          for (final p in azanPrayers)
+            SwitchListTile(
+              title: Text('أذان ${prayerNames[p]}'),
+              subtitle: Text(formatTime(times[p]!, state.hour24)),
+              value: state.azanOn[p]!,
+              onChanged: (v) {
+                state.azanOn[p] = v;
+                _save();
+              },
+            ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(spacing: 8, children: [
+              FilledButton.icon(
+                onPressed: () => Native.testAzan('التجربة'),
+                icon: const Icon(Icons.volume_up),
+                label: const Text('تجربة الأذان'),
+              ),
+              OutlinedButton.icon(
+                onPressed: Native.stopAzan,
+                icon: const Icon(Icons.stop),
+                label: const Text('إيقاف'),
+              ),
+            ]),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text('يُرفع الأذان بمستوى صوت المنبّه في هاتفك.',
+                style: TextStyle(color: Colors.white60)),
+          ),
+          _header('تعديل الأوقات (بالدقائق)'),
+          for (final p in Prayer.values)
+            ListTile(
+              title: Text(prayerNames[p]!),
+              subtitle: Text(formatTime(times[p]!, state.hour24)),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  icon: const Icon(Icons.remove),
+                  onPressed: () {
+                    state.offsets[p] = state.offsets[p]! - 1;
+                    _save();
+                  },
+                ),
+                SizedBox(
+                    width: 36,
+                    child: Text('${state.offsets[p]}', textAlign: TextAlign.center)),
+                IconButton(
+                  icon: const Icon(Icons.add),
+                  onPressed: () {
+                    state.offsets[p] = state.offsets[p]! + 1;
+                    _save();
+                  },
+                ),
+              ]),
+            ),
+          _header('العرض'),
+          SwitchListTile(
+            title: const Text('نظام 24 ساعة'),
+            value: state.hour24,
+            onChanged: (v) {
+              state.hour24 = v;
+              _save();
+            },
+          ),
+          SwitchListTile(
+            title: const Text('عرض الثواني'),
+            value: state.showSeconds,
+            onChanged: (v) {
+              state.showSeconds = v;
+              _save();
+            },
+          ),
+          SwitchListTile(
+            title: const Text('إبقاء الشاشة مضاءة'),
+            subtitle: const Text('مناسب لاستخدام الهاتف أو الجهاز اللوحي كساعة حائط'),
+            value: state.keepScreenOn,
+            onChanged: (v) {
+              state.keepScreenOn = v;
+              _save();
+            },
+          ),
+          const ListTile(
+            leading: Icon(Icons.palette_outlined),
+            title: Text('المس الساعة لتغيير لونها'),
+          ),
+          _header('حول التطبيق'),
+          const ListTile(
+            title: Text('ساعة الأذان'),
+            subtitle: Text(
+                'من quantum-billing.com — Quantum Billing, LLC\n'
+                'تسجيل الأذان: «Beautiful adhan» من Wikimedia Commons (ملكية عامة CC0).\n'
+                'الخط: Cairo (رخصة SIL Open Font).\n'
+                'لا يجمع التطبيق أي بيانات ولا يتصل بالإنترنت.'),
+          ),
+          const ListTile(
+            leading: Icon(Icons.privacy_tip_outlined),
+            title: Text('سياسة الخصوصية'),
+            subtitle: Text(privacyUrl, textDirection: TextDirection.ltr),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,0 +1,143 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'prayer_times.dart';
+
+/// Calls into the Android side (alarm, azan playback, Hijri date, location).
+class Native {
+  static const _ch = MethodChannel('islamic_clock/native');
+
+  static Future<T?> _call<T>(String m, [Map<String, dynamic>? a]) async {
+    try {
+      return await _ch.invokeMethod<T>(m, a);
+    } catch (e) {
+      debugPrint('native $m: $e');
+      return null;
+    }
+  }
+
+  static Future<int?> schedule(String json) => _call<int>('schedule', {'json': json});
+  static Future<void> testAzan(String label) => _call('testAzan', {'label': label});
+  static Future<void> stopAzan() => _call('stopAzan');
+  static Future<bool> isPlaying() async => await _call<bool>('isPlaying') ?? false;
+  static Future<bool> canExact() async => await _call<bool>('canExact') ?? true;
+  static Future<void> openExactSettings() => _call('openExactSettings');
+  static Future<bool> notificationsEnabled() async =>
+      await _call<bool>('notificationsEnabled') ?? true;
+  static Future<void> requestNotifications() => _call('requestNotifications');
+  static Future<String?> hijri(DateTime t) =>
+      _call<String>('hijri', {'t': t.millisecondsSinceEpoch});
+  static Future<void> keepScreenOn(bool on) => _call('keepScreenOn', {'on': on});
+  static Future<List<double>?> location() async {
+    final r = await _call<List<dynamic>>('location');
+    if (r == null || r.length < 2) return null;
+    return [(r[0] as num).toDouble(), (r[1] as num).toDouble()];
+  }
+}
+
+/// User settings, saved on the phone.
+class AppState extends ChangeNotifier {
+  late SharedPreferences _p;
+
+  String placeName = 'الرياض';
+  double lat = 24.7136;
+  double lng = 46.6753;
+  String methodId = 'makkah';
+  int asrFactor = 1;
+  bool hour24 = false;
+  bool showSeconds = false;
+  bool keepScreenOn = true;
+  int colorIndex = 0;
+  bool setupDone = false;
+  final Map<Prayer, bool> azanOn = {for (final p in azanPrayers) p: true};
+  final Map<Prayer, int> offsets = {for (final p in Prayer.values) p: 0};
+
+  static const colors = [
+    0xFFFDFFFF, 0xFFFF1DB9, 0xFFDC1DFF, 0xFF1D97FF, 0xFF1DFFEA,
+    0xFF20FF1D, 0xFFD2FF1D, 0xFFFF901D, 0xFFFF1D1D, 0xFFF5C66B,
+  ];
+
+  Future<void> load() async {
+    _p = await SharedPreferences.getInstance();
+    placeName = _p.getString('place') ?? placeName;
+    lat = _p.getDouble('lat') ?? lat;
+    lng = _p.getDouble('lng') ?? lng;
+    methodId = _p.getString('method') ?? methodId;
+    asrFactor = _p.getInt('asr') ?? asrFactor;
+    hour24 = _p.getBool('h24') ?? hour24;
+    showSeconds = _p.getBool('sec') ?? showSeconds;
+    keepScreenOn = _p.getBool('screen') ?? keepScreenOn;
+    colorIndex = _p.getInt('color') ?? colorIndex;
+    setupDone = _p.getBool('setup') ?? false;
+    for (final p in azanPrayers) {
+      azanOn[p] = _p.getBool('azan_${p.name}') ?? true;
+    }
+    for (final p in Prayer.values) {
+      offsets[p] = _p.getInt('off_${p.name}') ?? 0;
+    }
+  }
+
+  Future<void> save() async {
+    await _p.setString('place', placeName);
+    await _p.setDouble('lat', lat);
+    await _p.setDouble('lng', lng);
+    await _p.setString('method', methodId);
+    await _p.setInt('asr', asrFactor);
+    await _p.setBool('h24', hour24);
+    await _p.setBool('sec', showSeconds);
+    await _p.setBool('screen', keepScreenOn);
+    await _p.setInt('color', colorIndex);
+    await _p.setBool('setup', setupDone);
+    for (final p in azanPrayers) {
+      await _p.setBool('azan_${p.name}', azanOn[p]!);
+    }
+    for (final p in Prayer.values) {
+      await _p.setInt('off_${p.name}', offsets[p]!);
+    }
+    notifyListeners();
+    await reschedule();
+  }
+
+  int get color => colors[colorIndex % colors.length];
+
+  void nextColor() {
+    colorIndex = (colorIndex + 1) % colors.length;
+    _p.setInt('color', colorIndex);
+    notifyListeners();
+  }
+
+  PrayerCalculator get calculator => PrayerCalculator(
+        lat: lat,
+        lng: lng,
+        method: methodById(methodId),
+        asrFactor: asrFactor,
+        offsets: offsets,
+      );
+
+  Map<Prayer, DateTime> timesFor(DateTime day) => calculator.timesFor(day);
+
+  /// Sends the next 60 days of azan times to the alarm on the Android side.
+  Future<DateTime?> reschedule() async {
+    final now = DateTime.now();
+    final calc = calculator;
+    final list = <Map<String, Object>>[];
+    for (var i = 0; i < 60; i++) {
+      final day = DateTime(now.year, now.month, now.day + i);
+      final t = calc.timesFor(day);
+      for (final p in azanPrayers) {
+        if (azanOn[p] != true) continue;
+        final at = t[p]!;
+        if (at.isAfter(now)) {
+          list.add({'t': at.millisecondsSinceEpoch, 'l': prayerNames[p]!});
+        }
+      }
+    }
+    final next = await Native.schedule(jsonEncode(list));
+    return (next == null || next == 0)
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(next);
+  }
+}
