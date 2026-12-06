@@ -26,6 +26,9 @@ class AzanService : Service() {
         private const val NOTIFICATION_ID = 41
         private const val ACTION_STOP = "stop"
 
+        /** Notifications clear themselves from the tray after this long. */
+        private const val CLEAR_AFTER_MS = 30 * 60_000L
+
         @Volatile
         var playing = false
             private set
@@ -75,6 +78,7 @@ class AzanService : Service() {
                 .setContentTitle(title(label, kind))
                 .setContentIntent(openApp(c))
                 .setAutoCancel(true)
+                .setTimeoutAfter(CLEAR_AFTER_MS)
                 .build()
             try {
                 c.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n)
@@ -84,6 +88,7 @@ class AzanService : Service() {
 
     private var player: MediaPlayer? = null
     private var focus: AudioFocusRequest? = null
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -110,6 +115,7 @@ class AzanService : Service() {
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)
+            .setTimeoutAfter(CLEAR_AFTER_MS)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -117,6 +123,9 @@ class AzanService : Service() {
             startForeground(NOTIFICATION_ID, n)
         }
         play(sound)
+        // Never keep playing or showing the notification longer than that.
+        handler.removeCallbacksAndMessages(null)
+        handler.postDelayed({ stopSelf() }, CLEAR_AFTER_MS)
         return START_NOT_STICKY
     }
 
@@ -154,6 +163,7 @@ class AzanService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         playing = false
         player?.release()
         player = null
