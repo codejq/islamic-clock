@@ -225,12 +225,26 @@ class _ClockPageState extends State<ClockPage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-              Text('${prayerNames[next.key]} بعد $countdown',
-                  textDirection: TextDirection.rtl,
-                  style: TextStyle(
-                      color: color,
-                      fontSize: base * 1.1,
-                      fontFeatures: const [FontFeature.tabularFigures()])),
+              if (_playing)
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: Colors.red.shade700,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14)),
+                  onPressed: () async {
+                    await Native.stopAzan();
+                    setState(() => _playing = false);
+                  },
+                  icon: const Icon(Icons.stop_circle_outlined, size: 30),
+                  label: const Text('إيقاف الأذان', style: TextStyle(fontSize: 22)),
+                )
+              else
+                Text('${prayerNames[next.key]} بعد $countdown',
+                    textDirection: TextDirection.rtl,
+                    style: TextStyle(
+                        color: color,
+                        fontSize: base * 1.1,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
               SizedBox(height: base * 0.4),
               _PrayerTable(
                   times: _today, next: next.key, color: color, base: base, h24: state.hour24),
@@ -255,25 +269,6 @@ class _ClockPageState extends State<ClockPage> with WidgetsBindingObserver {
                   icon: const Icon(Icons.warning_amber_rounded, color: Colors.amber),
                   onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const SettingsPage())),
-                ),
-              ),
-            if (_playing)
-              Positioned(
-                bottom: base * 5,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: Colors.red.shade700,
-                        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16)),
-                    onPressed: () async {
-                      await Native.stopAzan();
-                      setState(() => _playing = false);
-                    },
-                    icon: const Icon(Icons.stop_circle_outlined, size: 32),
-                    label: const Text('إيقاف الأذان', style: TextStyle(fontSize: 22)),
-                  ),
                 ),
               ),
           ]);
