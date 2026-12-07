@@ -105,10 +105,11 @@ wait $REC
 # start on boot over the lock screen, reopen after close / crash.
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 tap "الإعدادات"; sleep 4
-tapscroll "أفقي دائمًا"; sleep 3
 tapscroll "التشغيل تلقائيًا عند تشغيل الجهاز"; sleep 2
 tapscroll "إعادة فتح التطبيق تلقائيًا"; sleep 2
+adb shell input swipe 540 1200 540 1500 300; sleep 1
 shot 11_device_settings
+tapscroll "أفقي دائمًا"; sleep 3
 adb shell cat /data/data/$PKG/shared_prefs/device.xml
 adb shell input keyevent KEYCODE_BACK; sleep 4
 shot 12_forced_landscape
