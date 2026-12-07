@@ -122,12 +122,15 @@ adb shell input keyevent KEYCODE_HOME; sleep 2
 adb shell kill -9 $(adb shell pidof $PKG | tr -d '
 '); sleep 2; resumed
 sleep 75; resumed | grep -q $PKG && echo "REOPEN AFTER KILL: YES" || echo "REOPEN AFTER KILL: NO"
-# Boot: stop the app, send the boot broadcast, lock the screen.
-adb shell am force-stop $PKG; sleep 2
-adb shell am broadcast -a android.intent.action.BOOT_COMPLETED -p $PKG; sleep 12
+# Boot: restart the emulator; the clock must open by itself over the lock screen.
+adb reboot
+adb wait-for-device
+for k in $(seq 1 90); do [ "$(adb shell getprop sys.boot_completed | tr -d '')" = 1 ] && break; sleep 2; done
+sleep 25; resumed
 resumed | grep -q $PKG && echo "START ON BOOT: YES" || echo "START ON BOOT: NO"
 adb shell input keyevent KEYCODE_SLEEP; sleep 3
 adb shell input keyevent KEYCODE_WAKEUP; sleep 4
+resumed
 adb shell dumpsys window | grep -m3 -iE "mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen|KeyguardShowing"
 shot 13_over_lockscreen
 adb pull /sdcard/demo.mp4 $OUT/demo.mp4
