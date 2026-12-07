@@ -6,9 +6,14 @@ name: Android
 on:
   push:
     branches: [main]
+    tags: ['v*']
     paths-ignore: ['**.md', 'index.html', 'privacy.html', '*.css', '*.js', 'fonts/**']
   workflow_dispatch:
     inputs:
+      publish:
+        description: Publish to Google Play production (tags always publish)
+        type: boolean
+        default: false
       emulator:
         description: Run the emulator test and capture screenshots
         type: boolean
@@ -70,6 +75,21 @@ jobs:
           jarsigner -digestalg SHA-256 -storetype PKCS12             -keystore "$GITHUB_WORKSPACE/android/app/upload-keystore.p12"             -storepass "$KEYSTORE_PASSWORD" app-release-play.aab "$KEY_ALIAS"
           jarsigner -verify app-release-play.aab | tail -1
           ls -la
+      - name: Check Google Play key
+        id: play
+        env:
+          KEY: ${{ secrets.GOOGLE_PLAY_JSON_KEY }}
+        run: echo "configured=$([ -n "$KEY" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Publish to Google Play (production)
+        # On a version tag (git tag v1.2.0 && git push --tags) or a manual run with "publish".
+        if: steps.play.outputs.configured == 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish)
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_JSON_KEY }}
+          packageName: com.quantumbilling.islamicclock
+          releaseFiles: build/app/outputs/bundle/release/app-release.aab
+          track: production
+          status: completed
       - name: Clean up signing files
         if: always()
         run: rm -f android/key.properties android/app/upload-keystore.p12
