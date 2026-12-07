@@ -11,7 +11,14 @@ adb shell settings put global auto_time 0
 adb shell settings put secure immersive_mode_confirmations confirmed
 
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb exec-out cat /sdcard/ui.xml | tr '>' '\n'; }
+noanr() { # close system "isn't responding" dialogs (emulator load), keep waiting
+  local x; x=$(dump)
+  if echo "$x" | grep -q "isn&apos;t responding\|isn't responding"; then
+    b=$(echo "$x" | grep -F 'text="Wait"' | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
+    [ -n "$b" ] && { set -- $b; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 2; }
+  fi; }
 tap() { # tap the first node whose text or content-desc contains $1
+  noanr
   for i in 1 2 3 4; do
     b=$(dump | grep -F -e "=\"$1\"" -e "=\"$1&#10;" | grep -o 'bounds="[^"]*"' | head -1 | grep -o '[0-9]\+')
     if [ -n "$b" ]; then set -- $b; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); return 0; fi
@@ -111,7 +118,8 @@ adb shell input keyevent KEYCODE_BACK; sleep 2; resumed
 sleep 10; resumed | grep -q $PKG && echo "REOPEN AFTER CLOSE: YES" || echo "REOPEN AFTER CLOSE: NO"
 # Killed (like a crash): the watchdog should reopen it within about a minute.
 adb shell input keyevent KEYCODE_HOME; sleep 2
-adb shell kill -9 $(adb shell pidof $PKG | tr -d ''); sleep 2; resumed
+adb shell kill -9 $(adb shell pidof $PKG | tr -d '
+'); sleep 2; resumed
 sleep 75; resumed | grep -q $PKG && echo "REOPEN AFTER KILL: YES" || echo "REOPEN AFTER KILL: NO"
 # Boot: stop the app, send the boot broadcast, lock the screen.
 adb shell am force-stop $PKG; sleep 2
