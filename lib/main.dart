@@ -13,6 +13,7 @@ final state = AppState();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await state.load();
+  await state.applyDevice();
   runApp(const IslamicClockApp());
 }
 

@@ -150,7 +150,9 @@ class AzanService : Service() {
             player = MediaPlayer().apply {
                 setAudioAttributes(attrs)
                 setWakeMode(this@AzanService, PowerManager.PARTIAL_WAKE_LOCK)
-                setDataSource(this@AzanService, Uri.parse("android.resource://$packageName/${soundRes(sound)}"))
+                val res = soundRes(sound)
+                android.util.Log.i("Azan", "play sound=$sound res=${resources.getResourceEntryName(res)}")
+                setDataSource(this@AzanService, Uri.parse("android.resource://$packageName/$res"))
                 setOnCompletionListener { stopSelf() }
                 setOnErrorListener { _, _, _ -> stopSelf(); true }
                 prepare()

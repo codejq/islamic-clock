@@ -105,9 +105,27 @@ Future<void> pickCity(BuildContext context) async {
   await state.save();
 }
 
-/// Lets the user choose the azan recording, grouped by country, with a
-/// preview button for each.
-Future<void> pickSound(BuildContext context) async {
+/// Lets the user choose an azan recording, grouped by country, with a preview
+/// button for each. With [prayer]: that prayer's voice, where "default" (the
+/// general choice) is the first option; Fajr also offers the Fajr recording.
+Future<void> pickSound(BuildContext context, {Prayer? prayer}) async {
+  final current = prayer == null ? state.azanSound : state.prayerSound[prayer]!;
+  Widget tile(AzanSound s) => RadioListTile<String>(
+        value: s.id,
+        title: Text(s.name),
+        subtitle: s.note.isEmpty ? null : Text(s.note),
+        secondary: IconButton(
+          tooltip: 'استماع',
+          icon: const Icon(Icons.play_circle_outline),
+          onPressed: () => Native.testAzan('', s.id),
+        ),
+      );
+  Widget group(BuildContext ctx, String g) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Text(g,
+            style: TextStyle(
+                color: Theme.of(ctx).colorScheme.primary, fontWeight: FontWeight.w700)),
+      );
   final id = await showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
@@ -116,33 +134,30 @@ Future<void> pickSound(BuildContext context) async {
       expand: false,
       initialChildSize: 0.75,
       builder: (ctx, scroll) => RadioGroup<String>(
-        groupValue: state.azanSound,
+        groupValue: current,
         onChanged: (v) => Navigator.of(ctx).pop(v),
         child: ListView(controller: scroll, children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text('اختر صوت الأذان (المس ▶ للاستماع)',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(
+                prayer == null
+                    ? 'الصوت الافتراضي للأذان (المس ▶ للاستماع)'
+                    : 'صوت أذان ${prayerNames[prayer]} (المس ▶ للاستماع)',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           ),
-          for (final g in soundGroups) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Text(g,
-                  style: TextStyle(
-                      color: Theme.of(ctx).colorScheme.primary,
-                      fontWeight: FontWeight.w700)),
+          if (prayer != null)
+            RadioListTile<String>(
+              value: '',
+              title: const Text('الصوت الافتراضي'),
+              subtitle: Text(soundById(state.azanSound)?.name ?? ''),
             ),
-            for (final s in azanSounds.where((s) => s.group == g))
-              RadioListTile<String>(
-                value: s.id,
-                title: Text(s.name),
-                subtitle: s.note.isEmpty ? null : Text(s.note),
-                secondary: IconButton(
-                  tooltip: 'استماع',
-                  icon: const Icon(Icons.play_circle_outline),
-                  onPressed: () => Native.testAzan('', s.id),
-                ),
-              ),
+          if (prayer == Prayer.fajr) ...[
+            group(ctx, 'الفجر'),
+            for (final id in fajrSounds) tile(soundById(id)!),
+          ],
+          for (final g in soundGroups) ...[
+            group(ctx, g),
+            for (final s in azanSounds.where((s) => s.group == g)) tile(s),
           ],
           const SizedBox(height: 24),
         ]),
@@ -151,7 +166,11 @@ Future<void> pickSound(BuildContext context) async {
   );
   await Native.stopAzan();
   if (id == null) return;
-  state.azanSound = id;
+  if (prayer == null) {
+    state.azanSound = id;
+  } else {
+    state.prayerSound[prayer] = id;
+  }
   await state.save();
 }
 
@@ -165,6 +184,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver {
   bool _exactOk = true;
   bool _notifOk = true;
+  bool _overlayOk = true;
   DateTime? _nextAzan;
 
   @override
@@ -190,13 +210,34 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
   Future<void> _refresh() async {
     final e = await Native.canExact();
     final n = await Native.notificationsEnabled();
+    final o = await Native.canOverlay();
     final next = await state.reschedule();
-    if (mounted) setState(() { _exactOk = e; _notifOk = n; _nextAzan = next; });
+    if (mounted) setState(() { _exactOk = e; _notifOk = n; _overlayOk = o; _nextAzan = next; });
   }
 
   Future<void> _save() async {
     await state.save();
     await _refresh();
+  }
+
+  /// Android only lets an app open itself from the background (after boot or a
+  /// crash) when it may "display over other apps".
+  Future<void> _askOverlay() async {
+    if (await Native.canOverlay() || !mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إذن مطلوب'),
+        content: const Text(
+            'ليفتح التطبيق نفسه تلقائيًا يحتاج أندرويد إلى إذن «الظهور فوق التطبيقات الأخرى». '
+            'فعّل الإذن لساعة الأذان في الصفحة التالية.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقًا')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('فتح الإعدادات')),
+        ],
+      ),
+    );
+    if (go == true) await Native.openOverlaySettings();
   }
 
   Widget _header(String t) => Padding(
@@ -315,22 +356,12 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
           _header('الأذان'),
           ListTile(
             leading: const Icon(Icons.record_voice_over),
-            title: const Text('صوت الأذان'),
+            title: const Text('الصوت الافتراضي للأذان'),
             subtitle: Text(soundById(state.azanSound)?.label ?? ''),
             trailing: const Icon(Icons.chevron_left),
             onTap: () async {
               await pickSound(context);
               _refresh();
-            },
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.wb_twilight),
-            title: const Text('أذان خاص لصلاة الفجر'),
-            subtitle: Text('${soundById(fajrSound)?.name ?? ''} — فيه «الصلاة خير من النوم»'),
-            value: state.fajrSpecial,
-            onChanged: (v) {
-              state.fajrSpecial = v;
-              _save();
             },
           ),
           if (_nextAzan != null)
@@ -339,15 +370,28 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
               title: Text('الأذان القادم: ${formatTime(_nextAzan!, state.hour24)}'
                   '${_nextAzan!.day != DateTime.now().day ? ' (غدًا)' : ''}'),
             ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Text('المس اسم الصلاة لاختيار صوت خاص بها، وإلا يُستخدم الصوت الافتراضي.',
+                style: TextStyle(color: Colors.white60)),
+          ),
           for (final p in azanPrayers)
-            SwitchListTile(
-              title: Text('أذان ${prayerNames[p]}'),
-              subtitle: Text(formatTime(times[p]!, state.hour24)),
-              value: state.azanOn[p]!,
-              onChanged: (v) {
-                state.azanOn[p] = v;
-                _save();
+            ListTile(
+              title: Text('أذان ${prayerNames[p]} — ${formatTime(times[p]!, state.hour24)}'),
+              subtitle: Text(state.prayerSound[p]!.isEmpty
+                  ? 'الصوت الافتراضي'
+                  : soundById(state.prayerSound[p]!)?.name ?? ''),
+              onTap: () async {
+                await pickSound(context, prayer: p);
+                _refresh();
               },
+              trailing: Switch(
+                value: state.azanOn[p]!,
+                onChanged: (v) {
+                  state.azanOn[p] = v;
+                  _save();
+                },
+              ),
             ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -497,6 +541,64 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
             leading: Icon(Icons.palette_outlined),
             title: Text('المس الساعة لتغيير لونها'),
           ),
+          const ListTile(
+            leading: Icon(Icons.screen_rotation),
+            title: Text('اتجاه الشاشة'),
+            subtitle: Text('«أفقي دائمًا» يعمل حتى لو كان تدوير الشاشة مقفلًا في الهاتف'),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'auto', label: Text('تلقائي')),
+                ButtonSegment(value: 'landscape', label: Text('أفقي دائمًا')),
+                ButtonSegment(value: 'portrait', label: Text('عمودي دائمًا')),
+              ],
+              selected: {state.orientation},
+              onSelectionChanged: (v) {
+                state.orientation = v.first;
+                _save();
+              },
+            ),
+          ),
+          _header('جهاز مخصص كساعة'),
+          SwitchListTile(
+            secondary: const Icon(Icons.power_settings_new),
+            title: const Text('التشغيل تلقائيًا عند تشغيل الجهاز'),
+            subtitle: const Text(
+                'تظهر الساعة بعد إعادة تشغيل الهاتف، وتُعرض فوق شاشة القفل دون فتح القفل'),
+            value: state.bootStart,
+            onChanged: (v) async {
+              state.bootStart = v;
+              await _save();
+              if (v) await _askOverlay();
+            },
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.restart_alt),
+            title: const Text('إعادة فتح التطبيق تلقائيًا'),
+            subtitle: const Text(
+                'إذا أُغلق التطبيق أو توقف فجأة يعود خلال دقيقة. مناسب للأجهزة القديمة المخصصة كساعة. '
+                'لإغلاقه نهائيًا أوقف هذا الخيار أولًا'),
+            value: state.relaunch,
+            onChanged: (v) async {
+              state.relaunch = v;
+              await _save();
+              if (v) await _askOverlay();
+            },
+          ),
+          if ((state.bootStart || state.relaunch) && !_overlayOk)
+            Card(
+              color: Colors.amber.shade900,
+              margin: const EdgeInsets.all(12),
+              child: ListTile(
+                leading: const Icon(Icons.layers),
+                title: const Text('اسمح بـ«الظهور فوق التطبيقات الأخرى»'),
+                subtitle: const Text('يحتاجه أندرويد ليفتح التطبيق نفسه تلقائيًا'),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: Native.openOverlaySettings,
+              ),
+            ),
           _header('حول التطبيق'),
           const ListTile(
             title: Text('ساعة الأذان'),

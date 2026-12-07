@@ -44,6 +44,12 @@ class Native {
   static Future<String?> hijri(DateTime t) =>
       _call<String>('hijri', {'t': t.millisecondsSinceEpoch});
   static Future<void> keepScreenOn(bool on) => _call('keepScreenOn', {'on': on});
+
+  /// Clock-device options, kept on the Android side too (boot receiver, watchdog).
+  static Future<void> setDevice({required bool boot, required bool relaunch}) =>
+      _call('setDevice', {'boot': boot, 'relaunch': relaunch});
+  static Future<bool> canOverlay() async => await _call<bool>('canOverlay') ?? true;
+  static Future<void> openOverlaySettings() => _call('openOverlaySettings');
   static Future<String?> placeName(double lat, double lng) =>
       _call<String>('placeName', {'lat': lat, 'lng': lng});
   static Future<List<double>?> location({bool ask = true}) async {
@@ -75,8 +81,18 @@ class AppState extends ChangeNotifier {
   /// Azan recording (see [azanSounds]); all are bundled, so it works offline.
   String azanSound = defaultSound;
 
-  /// Fajr uses its own azan with «الصلاة خير من النوم».
-  bool fajrSpecial = true;
+  /// Per-prayer voice; '' = use the default [azanSound].
+  final Map<Prayer, String> prayerSound = {for (final p in azanPrayers) p: ''};
+
+  /// Screen orientation: 'auto' (follow the phone), 'landscape' or 'portrait'
+  /// (forced, even when the phone's rotation is locked).
+  String orientation = 'auto';
+
+  /// Open the clock by itself after the phone restarts, shown over the lock screen.
+  bool bootStart = false;
+
+  /// Reopen the clock within a minute whenever it is closed or crashes.
+  bool relaunch = false;
 
   /// Iqama sound some minutes after each azan.
   bool iqamaOn = true;
@@ -106,7 +122,13 @@ class AppState extends ChangeNotifier {
     autoLocation = _p.getBool('auto_loc') ?? true;
     azanSound = _p.getString('sound') ?? defaultSound;
     if (soundById(azanSound) == null) azanSound = defaultSound;
-    fajrSpecial = _p.getBool('fajr_special') ?? true;
+    for (final p in azanPrayers) {
+      final s = _p.getString('snd_${p.name}') ?? '';
+      prayerSound[p] = soundById(s) == null ? '' : s;
+    }
+    orientation = _p.getString('orientation') ?? 'auto';
+    bootStart = _p.getBool('boot_start') ?? false;
+    relaunch = _p.getBool('relaunch') ?? false;
     iqamaOn = _p.getBool('iqama') ?? true;
     iqamaSound = _p.getString('iqama_sound') ?? 'iqama';
     if (!iqamaSounds.contains(iqamaSound)) iqamaSound = 'iqama';
@@ -134,7 +156,12 @@ class AppState extends ChangeNotifier {
     await _p.setBool('setup', setupDone);
     await _p.setBool('auto_loc', autoLocation);
     await _p.setString('sound', azanSound);
-    await _p.setBool('fajr_special', fajrSpecial);
+    for (final p in azanPrayers) {
+      await _p.setString('snd_${p.name}', prayerSound[p]!);
+    }
+    await _p.setString('orientation', orientation);
+    await _p.setBool('boot_start', bootStart);
+    await _p.setBool('relaunch', relaunch);
     await _p.setBool('iqama', iqamaOn);
     await _p.setString('iqama_sound', iqamaSound);
     for (final p in azanPrayers) {
@@ -147,7 +174,18 @@ class AppState extends ChangeNotifier {
       await _p.setInt('off_${p.name}', offsets[p]!);
     }
     notifyListeners();
+    await applyDevice();
     await reschedule();
+  }
+
+  /// Applies the orientation and clock-device options.
+  Future<void> applyDevice() async {
+    await SystemChrome.setPreferredOrientations(switch (orientation) {
+      'landscape' => [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
+      'portrait' => [DeviceOrientation.portraitUp],
+      _ => <DeviceOrientation>[],
+    });
+    await Native.setDevice(boot: bootStart, relaunch: relaunch);
   }
 
   /// Sets the place from a location: city name from the system geocoder, else
@@ -206,7 +244,7 @@ class AppState extends ChangeNotifier {
 
   /// The recording for [p]'s azan.
   String soundFor(Prayer p) =>
-      p == Prayer.fajr && fajrSpecial ? fajrSound : azanSound;
+      prayerSound[p]!.isNotEmpty ? prayerSound[p]! : azanSound;
 
   /// Sends the next 60 days of azan (and iqama) times to the alarm on the
   /// Android side.

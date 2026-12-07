@@ -18,7 +18,55 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.Date
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        /** The clock is visible (between onStart and onStop). */
+        @Volatile var onScreen = false
+        /** An instance exists (created, not destroyed). */
+        @Volatile var alive = false
+    }
+
     private var pendingLocation: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        alive = true
+        applyLockScreen()
+        // Crash: with "reopen automatically" on, come back a few seconds later.
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            if (ClockDevice.relaunch(this)) ClockDevice.armCheck(this, 3_000L)
+            previous?.uncaughtException(t, e)
+        }
+    }
+
+    /** With "start on boot" on, the clock shows over the lock screen without unlocking. */
+    private fun applyLockScreen() {
+        val on = ClockDevice.boot(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(on)
+        } else {
+            @Suppress("DEPRECATION")
+            if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        onScreen = true
+    }
+
+    override fun onStop() {
+        onScreen = false
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        alive = false
+        // Closed with Back or from Recents: reopen soon if asked to.
+        if (ClockDevice.relaunch(this)) ClockDevice.armCheck(this, 3_000L)
+        super.onDestroy()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -65,6 +113,21 @@ class MainActivity : FlutterActivity() {
                         if (call.argument<Boolean>("on") == true)
                             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        result.success(null)
+                    }
+                    "setDevice" -> {
+                        ClockDevice.set(
+                            this, call.argument<Boolean>("boot") == true,
+                            call.argument<Boolean>("relaunch") == true,
+                        )
+                        applyLockScreen()
+                        result.success(null)
+                    }
+                    "canOverlay" -> result.success(ClockDevice.canOverlay(this))
+                    "openOverlaySettings" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                        }
                         result.success(null)
                     }
                     "location" -> location(result, call.argument<Boolean>("ask") != false)

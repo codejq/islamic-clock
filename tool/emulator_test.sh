@@ -18,6 +18,12 @@ tap() { # tap the first node whose text or content-desc contains $1
     sleep 2
   done; echo "NOT FOUND: $1"; return 1; }
 shot() { adb exec-out screencap -p > $OUT/$1.png; }
+tapscroll() { # scroll down until $1 is on screen, then tap it
+  for k in 1 2 3 4 5 6 7 8 9 10; do
+    if dump | grep -q -F -e "=\"$1\"" -e "=\"$1&#10;"; then tap "$1"; return; fi
+    adb shell input swipe 540 1700 540 900 400; sleep 1
+  done; echo "NOT FOUND (scrolled): $1"; }
+resumed() { adb shell dumpsys activity activities | grep -m1 -E "mResumedActivity|topResumedActivity" ; }
 
 adb shell screenrecord --time-limit 180 --bit-rate 4000000 /sdcard/demo.mp4 &
 REC=$!
@@ -36,9 +42,10 @@ tap "الإعدادات"; sleep 4
 shot 03_settings
 adb shell input swipe 540 1800 540 700 500; sleep 2
 shot 04_settings_azan
-tap "صوت الأذان"; sleep 3
+tap "الصوت الافتراضي للأذان"; sleep 3
 shot 08_sound_picker
-adb shell input keyevent KEYCODE_BACK; sleep 3
+# Choose a non-default voice: the automatic azan below must use it.
+tap "عبدالناصر حركة"; sleep 3
 tap "تجربة الأذان"; sleep 6
 adb shell dumpsys activity services $PKG | grep -i "AzanService\|isForeground" | head
 adb shell cmd statusbar expand-notifications; sleep 4
@@ -60,6 +67,8 @@ SET=$(date -u -d @$((NEXT-30)) +%m%d%H%M%Y.%S)
 adb shell date -u $SET
 sleep 50
 adb shell dumpsys activity services $PKG | grep -i "AzanService" && echo "AUTO AZAN PLAYING: YES" || echo "AUTO AZAN PLAYING: NO"
+adb logcat -d -s Azan:I | tail -3
+adb logcat -d -s Azan:I | tail -1 | grep -q "sound=azan_egypt_harak" && echo "CHOSEN VOICE USED: YES" || echo "CHOSEN VOICE USED: NO"
 shot 05_azan_playing
 adb shell cmd statusbar expand-notifications; sleep 3
 shot 07_azan_notification
@@ -84,5 +93,33 @@ adb shell settings put system user_rotation 1; sleep 4
 shot 02_landscape
 adb shell settings put system user_rotation 0; sleep 2
 wait $REC
+
+# Clock-device options: forced landscape (rotation locked in portrait),
+# start on boot over the lock screen, reopen after close / crash.
+adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
+tap "الإعدادات"; sleep 4
+tapscroll "أفقي دائمًا"; sleep 3
+tapscroll "التشغيل تلقائيًا عند تشغيل الجهاز"; sleep 2
+tapscroll "إعادة فتح التطبيق تلقائيًا"; sleep 2
+shot 11_device_settings
+adb shell cat /data/data/$PKG/shared_prefs/device.xml
+adb shell input keyevent KEYCODE_BACK; sleep 4
+shot 12_forced_landscape
+adb shell dumpsys window displays | grep -m2 -i "rotation" 
+# Closed with Back: should come back by itself.
+adb shell input keyevent KEYCODE_BACK; sleep 2; resumed
+sleep 10; resumed | grep -q $PKG && echo "REOPEN AFTER CLOSE: YES" || echo "REOPEN AFTER CLOSE: NO"
+# Killed (like a crash): the watchdog should reopen it within about a minute.
+adb shell input keyevent KEYCODE_HOME; sleep 2
+adb shell kill -9 $(adb shell pidof $PKG | tr -d ''); sleep 2; resumed
+sleep 75; resumed | grep -q $PKG && echo "REOPEN AFTER KILL: YES" || echo "REOPEN AFTER KILL: NO"
+# Boot: stop the app, send the boot broadcast, lock the screen.
+adb shell am force-stop $PKG; sleep 2
+adb shell am broadcast -a android.intent.action.BOOT_COMPLETED -p $PKG; sleep 12
+resumed | grep -q $PKG && echo "START ON BOOT: YES" || echo "START ON BOOT: NO"
+adb shell input keyevent KEYCODE_SLEEP; sleep 3
+adb shell input keyevent KEYCODE_WAKEUP; sleep 4
+adb shell dumpsys window | grep -m3 -iE "mDreamingLockscreen|isKeyguardShowing|mShowingLockscreen|KeyguardShowing"
+shot 13_over_lockscreen
 adb pull /sdcard/demo.mp4 $OUT/demo.mp4
 ls -la $OUT

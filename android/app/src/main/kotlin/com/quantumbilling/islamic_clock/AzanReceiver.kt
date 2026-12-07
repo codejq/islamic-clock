@@ -22,6 +22,12 @@ class AzanReceiver : BroadcastReceiver() {
             AzanScheduler.armNext(c, maxOf(t, System.currentTimeMillis()))
         } else {
             AzanScheduler.armNext(c)
+            if (i.action == Intent.ACTION_BOOT_COMPLETED) {
+                if (ClockDevice.relaunch(c)) ClockDevice.armCheck(c, 5_000L)
+                if (ClockDevice.boot(c)) ClockDevice.openClock(c)
+            } else if (i.action == Intent.ACTION_MY_PACKAGE_REPLACED && ClockDevice.relaunch(c)) {
+                ClockDevice.armCheck(c, 5_000L)
+            }
         }
     }
 }
